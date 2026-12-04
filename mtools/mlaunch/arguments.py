@@ -241,6 +241,26 @@ class ArgumentsMixin(object):
                                                'presenting a certificate'))
             tls_server_args.add_argument('--tlsFIPSMode', action='store_true',
                                          help='activate FIPS 140-2 mode')
+            tls_server_args.add_argument(
+                '--opensslCipherConfig',
+                help=('TLS 1.2 OpenSSL cipher string, passed as '
+                      '--setParameter opensslCipherConfig. '
+                      'Linux and BSD only.'))
+            tls_server_args.add_argument(
+                '--nistCiphers', action='store_true',
+                help=('use NIST AEAD suites. TLS 1.2 is ECDHE with '
+                      'AES-GCM. TLS 1.3, on MongoDB 5.0 or newer, is '
+                      'TLS_AES_256_GCM_SHA384 and '
+                      'TLS_AES_128_GCM_SHA256. An explicit cipher '
+                      'option replaces that half.'))
+            if (version.parse(self.current_version) >=
+                    version.parse('5.0.0')):
+                tls_server_args.add_argument(
+                    '--opensslCipherSuiteConfig',
+                    help=('TLS 1.3 cipher suites, colon-separated, '
+                          'passed as --setParameter '
+                          'opensslCipherSuiteConfig. Linux and BSD '
+                          'only. MongoDB 5.0 or newer.'))
 
             tls_client_args = init_parser.add_argument_group('Client TLS options')
             tls_client_args.add_argument('--tlsClientCertificateKeyFile',
