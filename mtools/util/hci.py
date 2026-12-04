@@ -50,6 +50,39 @@ class DateTimeBoundaries(object):
         if not self.end.tzinfo:
             self.end = self.end.replace(tzinfo=tzutc())
 
+    @staticmethod
+    def _replace_year(dt, year):
+        """Return dt in the given year, or None if that day does not exist."""
+        try:
+            return dt.replace(year=year)
+        except ValueError:
+            # Feb 29 in a year that is not a leap year.
+            return None
+
+    def _parse_datetime(self, text, default):
+        """Parse text, trying the previous year for a missing leap day.
+
+        A yearless ``Feb 29`` does not exist in most years. Try the year
+        before the default, and keep that date only when it falls inside
+        the log. A date with an explicit year, or a day that is still
+        outside the log, raises so the caller reports a parse error.
+        """
+        try:
+            return parser.parse(text, default=default)
+        except ValueError:
+            if re.search(r'\d{4}', text):
+                raise
+            prior = datetime(default.year - 1, 1, 1, default.hour,
+                             default.minute, default.second,
+                             default.microsecond, default.tzinfo)
+            candidate = parser.parse(text, default=prior)
+            aware = candidate
+            if aware.tzinfo is None:
+                aware = aware.replace(tzinfo=self.start.tzinfo)
+            if not self.start <= aware <= self.end:
+                raise ValueError('day is outside the log')
+            return candidate
+
     def string2dt(self, s, lower_bound=None):
         """Return datetime from a given string."""
         original_s = s
@@ -114,7 +147,7 @@ class DateTimeBoundaries(object):
                         default = datetime(self.end.year, 1, 1, 0, 0, 0)
                     default = default.replace(second=0, microsecond=0)
 
-                    dt = parser.parse(s, default=default)
+                    dt = self._parse_datetime(s, default)
 
             except ValueError:
                 raise ValueError("Error in DateTimeBoundaries: "
@@ -174,14 +207,16 @@ class DateTimeBoundaries(object):
         year_present = re.search(r'\d{4,4}', original_s)
 
         if not year_present and 'constant' not in result:
-            if (dt < self.start and
-                    dt.replace(year=dt.year + 1) >= self.start and
-                    dt.replace(year=dt.year + 1) <= self.end):
-                dt = dt.replace(year=dt.year + 1)
-            elif (dt > self.end and
-                    dt.replace(year=dt.year - 1) >= self.start and
-                    dt.replace(year=dt.year - 1) <= self.end):
-                dt = dt.replace(year=dt.year - 1)
+            if dt < self.start:
+                adjusted = self._replace_year(dt, dt.year + 1)
+            elif dt > self.end:
+                adjusted = self._replace_year(dt, dt.year - 1)
+            else:
+                adjusted = dt
+
+            # A missing Feb 29 stays put. __call__ then limits it to the log.
+            if adjusted and self.start <= adjusted <= self.end:
+                dt = adjusted
 
         return dt
 
