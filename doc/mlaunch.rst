@@ -112,6 +112,8 @@ Usage
                 [--sslClusterPassword SSLCLUSTERPASSWORD]
                 [--sslDisabledProtocols SSLDISABLEDPROTOCOLS]
                 [--sslAllowConnectionsWithoutCertificates] [--sslFIPSMode]
+                [--opensslCipherConfig CIPHERS]
+                [--opensslCipherSuiteConfig SUITES] [--nistCiphers]
                 [--sslClientCertificate SSLCLIENTCERTIFICATE]
                 [--sslClientPEMKeyFile SSLCLIENTPEMKEYFILE]
                 [--sslClientPEMKeyPassword SSLCLIENTPEMKEYPASSWORD]
@@ -422,6 +424,26 @@ Server TLS/SSL options
 
 ``--sslFIPSMode``
    Activate FIPS 140-2 mode.
+
+``--opensslCipherConfig CIPHERS``
+   TLS 1.2 OpenSSL cipher string. ``mlaunch`` passes it as
+   ``--setParameter opensslCipherConfig``. Linux and BSD only.
+   MongoDB ignores this parameter on Windows and macOS.
+
+``--opensslCipherSuiteConfig SUITES``
+   TLS 1.3 cipher suites, separated by colons. ``mlaunch`` passes them
+   as ``--setParameter opensslCipherSuiteConfig``. Linux and BSD only,
+   on MongoDB 5.0 or newer. The option is omitted from the parser when
+   the detected ``mongod`` is older than 5.0.
+
+``--nistCiphers``
+   Select the NIST AEAD suites. TLS 1.2 is ECDHE with AES-GCM, which
+   leaves out SHA-1, DSA, CBC, and static RSA key exchange. TLS 1.3 is
+   ``TLS_AES_256_GCM_SHA384`` and ``TLS_AES_128_GCM_SHA256``. AES-128
+   stays approved, and ChaCha20-Poly1305 is not a NIST cipher. An
+   explicit ``--opensslCipherConfig`` or ``--opensslCipherSuiteConfig``
+   replaces that half. On MongoDB older than 5.0, only the TLS 1.2
+   string is sent.
 
 Client TLS/SSL options
 ^^^^^^^^^^^^^^^^^^^^^^

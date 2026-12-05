@@ -335,6 +335,35 @@ class ArgumentsMixin(object):
         self.ssl_client_args = ssl_client_args
         self.ssl_server_args = ssl_server_args
 
+        # Cipher options are startup parameters, not --tls flags. Register
+        # them even when the MongoDB >= 4.2 TLS group is absent, so they
+        # are not forwarded verbatim to mongod. Suppress defaults so an
+        # upgrade does not add new keys to a parsed init command.
+        cipher_args = init_parser.add_argument_group('TLS cipher parameters')
+        cipher_args.add_argument(
+            '--opensslCipherConfig',
+            default=argparse.SUPPRESS,
+            help=('TLS 1.2 OpenSSL cipher string, passed as '
+                  '--setParameter opensslCipherConfig. '
+                  'Linux and BSD only.'))
+        cipher_args.add_argument(
+            '--nistCiphers', action='store_true',
+            default=argparse.SUPPRESS,
+            help=('use NIST AEAD suites. TLS 1.2 is ECDHE with '
+                  'AES-GCM. TLS 1.3, on MongoDB 5.0 or newer, is '
+                  'TLS_AES_256_GCM_SHA384 and '
+                  'TLS_AES_128_GCM_SHA256. An explicit cipher '
+                  'option replaces that half.'))
+        if (version.parse(self.current_version) >=
+                version.parse('5.0.0')):
+            cipher_args.add_argument(
+                '--opensslCipherSuiteConfig',
+                default=argparse.SUPPRESS,
+                help=('TLS 1.3 cipher suites, colon-separated, '
+                      'passed as --setParameter '
+                      'opensslCipherSuiteConfig. Linux and BSD '
+                      'only. MongoDB 5.0 or newer.'))
+
         # start command
         start_parser = subparsers.add_parser('start',
                                              help=('starts existing MongoDB '

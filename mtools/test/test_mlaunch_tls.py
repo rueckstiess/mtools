@@ -1,7 +1,11 @@
 import pytest
 
 from mtools.mlaunch.mlaunch import MLaunchTool
-from mtools.mlaunch.tls_args import TlsArgsMixin
+from mtools.mlaunch.tls_args import (
+    NIST_TLS12_CIPHERS,
+    NIST_TLS13_SUITES,
+    TlsArgsMixin,
+)
 from mtools.util.cmdlinetool import BaseCmdLineTool
 
 
@@ -12,11 +16,11 @@ def test_tls_methods_stay_on_mlaunch():
         assert callable(getattr(MLaunchTool, name))
 
 
-def _parsed_tool(arg_str, tmp_path):
+def _parsed_tool(arg_str, tmp_path, server_version='6.0.0'):
     """Parse init arguments without starting mongod."""
     tool = MLaunchTool.__new__(MLaunchTool)
     BaseCmdLineTool.__init__(tool)
-    tool.current_version = '6.0.0'
+    tool.current_version = server_version
     tool.init = lambda: None
     tool.run('%s --dir %s' % (arg_str, tmp_path))
     return tool
@@ -102,3 +106,86 @@ def test_ssl_flags_and_tls1_3_are_in_help(tmp_path):
     assert '--sslWeakCertificateValidation' in help_text
     assert '[TLS1_0,TLS1_1,TLS1_2,TLS1_3]' in help_text
     assert '--sslOnNormalPorts' not in tool._get_ssl_server_args()
+
+
+def test_nist_ciphers_become_startup_parameters(tmp_path):
+    tool = _parsed_tool(
+        'init --single --tlsMode requireTLS --nistCiphers', tmp_path)
+    argv = tool._get_tls_server_args()
+    assert '--nistCiphers' not in argv
+    assert '--opensslCipherConfig "' not in argv
+    assert (' --setParameter "opensslCipherConfig=%s"' %
+            NIST_TLS12_CIPHERS) in argv
+    assert (' --setParameter "opensslCipherSuiteConfig=%s"' %
+            NIST_TLS13_SUITES) in argv
+    assert ' --tlsMode "requireTLS"' in argv
+    assert tool._get_tls_pymongo_options(tool.args) == {'tls': True}
+
+
+def test_explicit_suite_replaces_the_tls13_half(tmp_path):
+    tool = _parsed_tool(
+        'init --single --nistCiphers '
+        '--opensslCipherSuiteConfig TLS_AES_128_GCM_SHA256', tmp_path)
+    argv = tool._get_tls_server_args()
+    assert 'opensslCipherSuiteConfig=TLS_AES_128_GCM_SHA256' in argv
+    assert NIST_TLS13_SUITES not in argv
+    assert 'opensslCipherConfig=%s' % NIST_TLS12_CIPHERS in argv
+
+
+def test_explicit_cipher_without_the_nist_flag(tmp_path):
+    tool = _parsed_tool(
+        'init --single --opensslCipherConfig HIGH', tmp_path)
+    assert tool._get_tls_server_args() == (
+        ' --setParameter "opensslCipherConfig=HIGH"')
+    assert tool._get_tls_pymongo_options(tool.args) == {}
+
+
+def test_nist_ciphers_before_5_0_skip_tls13(tmp_path):
+    tool = _parsed_tool(
+        'init --single --nistCiphers', tmp_path, server_version='4.4.0')
+    argv = tool._get_tls_server_args()
+    assert 'opensslCipherConfig=%s' % NIST_TLS12_CIPHERS in argv
+    assert 'opensslCipherSuiteConfig' not in argv
+    assert '--opensslCipherSuiteConfig' not in _init_help(tool)
+
+
+def test_cipher_flags_are_in_help(tmp_path):
+    tool = _parsed_tool('init --single', tmp_path)
+    help_text = _init_help(tool)
+    assert '--nistCiphers' in help_text
+    assert '--opensslCipherConfig' in help_text
+    assert '--opensslCipherSuiteConfig' in help_text
+
+
+def test_omitted_cipher_flags_are_absent_from_parsed_args(tmp_path):
+    """An upgrade must not add default keys to a saved init command."""
+    tool = _parsed_tool('init --single', tmp_path)
+    for key in ('nistCiphers', 'opensslCipherConfig',
+                'opensslCipherSuiteConfig'):
+        assert key not in tool.args
+    # A pre-upgrade .mlaunch_startup has no cipher keys. Re-parsing the
+    # same command must still compare equal.
+    saved = {k: v for k, v in tool.args.items()}
+    again = _parsed_tool('init --single', tmp_path)
+    assert again.args == saved
+
+
+def test_nist_ciphers_on_4_0_become_tls12_setparameter(tmp_path):
+    tool = _parsed_tool(
+        'init --single --nistCiphers', tmp_path, server_version='4.0.0')
+    assert tool.unknown_args == []
+    argv = tool._get_tls_server_args()
+    assert 'opensslCipherConfig=%s' % NIST_TLS12_CIPHERS in argv
+    assert 'opensslCipherSuiteConfig' not in argv
+    assert '--nistCiphers' not in argv
+    assert '--nistCiphers' in _init_help(tool)
+    assert '--opensslCipherSuiteConfig' not in _init_help(tool)
+
+
+def test_explicit_cipher_on_4_0_is_not_forwarded_verbatim(tmp_path):
+    tool = _parsed_tool(
+        'init --single --opensslCipherConfig HIGH', tmp_path,
+        server_version='4.0.0')
+    assert tool.unknown_args == []
+    assert tool._get_tls_server_args() == (
+        ' --setParameter "opensslCipherConfig=HIGH"')
