@@ -75,8 +75,12 @@ class TlsArgsMixin(object):
     def _security_server_args(self, prefix):
         """Join set TLS/SSL options into a mongod argument string."""
         s = ''
-        server_args = getattr(self, '%s_server_args' % prefix)
+        server_args = getattr(self, '%s_server_args' % prefix, None)
         if not server_args:
+            # MongoDB < 4.2 has no TLS argument group. Still emit
+            # cipher setParameters from independently registered flags.
+            if prefix == 'tls':
+                return self._cipher_set_parameters()
             return s
 
         shared_args = getattr(self, '%s_args' % prefix)
@@ -132,7 +136,7 @@ class TlsArgsMixin(object):
     def _security_pymongo_options(self, args, prefix):
         """Map parsed TLS/SSL options onto PyMongo client keyword names."""
         opts = {}
-        server_args = getattr(self, '%s_server_args' % prefix)
+        server_args = getattr(self, '%s_server_args' % prefix, None)
         if not server_args:
             return opts
 

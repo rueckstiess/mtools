@@ -155,3 +155,37 @@ def test_cipher_flags_are_in_help(tmp_path):
     assert '--nistCiphers' in help_text
     assert '--opensslCipherConfig' in help_text
     assert '--opensslCipherSuiteConfig' in help_text
+
+
+def test_omitted_cipher_flags_are_absent_from_parsed_args(tmp_path):
+    """An upgrade must not add default keys to a saved init command."""
+    tool = _parsed_tool('init --single', tmp_path)
+    for key in ('nistCiphers', 'opensslCipherConfig',
+                'opensslCipherSuiteConfig'):
+        assert key not in tool.args
+    # A pre-upgrade .mlaunch_startup has no cipher keys. Re-parsing the
+    # same command must still compare equal.
+    saved = {k: v for k, v in tool.args.items()}
+    again = _parsed_tool('init --single', tmp_path)
+    assert again.args == saved
+
+
+def test_nist_ciphers_on_4_0_become_tls12_setparameter(tmp_path):
+    tool = _parsed_tool(
+        'init --single --nistCiphers', tmp_path, server_version='4.0.0')
+    assert tool.unknown_args == []
+    argv = tool._get_tls_server_args()
+    assert 'opensslCipherConfig=%s' % NIST_TLS12_CIPHERS in argv
+    assert 'opensslCipherSuiteConfig' not in argv
+    assert '--nistCiphers' not in argv
+    assert '--nistCiphers' in _init_help(tool)
+    assert '--opensslCipherSuiteConfig' not in _init_help(tool)
+
+
+def test_explicit_cipher_on_4_0_is_not_forwarded_verbatim(tmp_path):
+    tool = _parsed_tool(
+        'init --single --opensslCipherConfig HIGH', tmp_path,
+        server_version='4.0.0')
+    assert tool.unknown_args == []
+    assert tool._get_tls_server_args() == (
+        ' --setParameter "opensslCipherConfig=HIGH"')
