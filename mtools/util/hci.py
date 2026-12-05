@@ -50,12 +50,39 @@ class DateTimeBoundaries(object):
         if not self.end.tzinfo:
             self.end = self.end.replace(tzinfo=tzutc())
 
+    @staticmethod
+    def _replace_year(dt, year):
+        """Return dt in the given year, or None if that day does not exist."""
+        try:
+            return dt.replace(year=year)
+        except ValueError:
+            # Feb 29 in a year that is not a leap year.
+            return None
+
+    def _parse_datetime(self, text, default):
+        """Parse text, trying the previous year for a missing leap day.
+
+        A yearless ``Feb 29`` does not exist in most years. Try the year
+        before the default. Range checks wait until after any offset is
+        applied, so a day that overlaps the log (or lands in it after
+        ``+12h``) is kept. An explicit year such as ``Feb 29 2025`` still
+        fails on the retry.
+        """
+        try:
+            return parser.parse(text, default=default), False
+        except ValueError:
+            prior = datetime(default.year - 1, 1, 1, default.hour,
+                             default.minute, default.second,
+                             default.microsecond, default.tzinfo)
+            return parser.parse(text, default=prior), True
+
     def string2dt(self, s, lower_bound=None):
         """Return datetime from a given string."""
         original_s = s
 
         result = {}
         dt = None
+        leap_fallback = False
 
         # if s is completely empty, return start or end,
         # depending on what parameter is evaluated
@@ -114,7 +141,7 @@ class DateTimeBoundaries(object):
                         default = datetime(self.end.year, 1, 1, 0, 0, 0)
                     default = default.replace(second=0, microsecond=0)
 
-                    dt = parser.parse(s, default=default)
+                    dt, leap_fallback = self._parse_datetime(s, default)
 
             except ValueError:
                 raise ValueError("Error in DateTimeBoundaries: "
@@ -136,7 +163,9 @@ class DateTimeBoundaries(object):
         #     dct['microsecond'] *= 1000
         #     dt = dt.replace(**dct)
 
-        # apply offset
+        # apply offset after recording the parsed calendar day, so a
+        # leap-day fallback can be validated on the adjusted boundary
+        parsed_day = dt
         if 'offset' in result:
 
             # separate in operator, value, unit
@@ -174,14 +203,32 @@ class DateTimeBoundaries(object):
         year_present = re.search(r'\d{4,4}', original_s)
 
         if not year_present and 'constant' not in result:
-            if (dt < self.start and
-                    dt.replace(year=dt.year + 1) >= self.start and
-                    dt.replace(year=dt.year + 1) <= self.end):
-                dt = dt.replace(year=dt.year + 1)
-            elif (dt > self.end and
-                    dt.replace(year=dt.year - 1) >= self.start and
-                    dt.replace(year=dt.year - 1) <= self.end):
-                dt = dt.replace(year=dt.year - 1)
+            if dt < self.start:
+                adjusted = self._replace_year(dt, dt.year + 1)
+            elif dt > self.end:
+                adjusted = self._replace_year(dt, dt.year - 1)
+            else:
+                adjusted = dt
+
+            # A missing Feb 29 stays put. __call__ then limits it to the log.
+            if adjusted and self.start <= adjusted <= self.end:
+                dt = adjusted
+
+        if leap_fallback:
+            # Accept an offset-adjusted time in the log, or a calendar
+            # day that overlaps it so __call__ can clip midnight or a
+            # time before the first event. Reject a leap day that the
+            # log never contains.
+            day_start = parsed_day.replace(hour=0, minute=0, second=0,
+                                           microsecond=0)
+            if day_start.tzinfo is None:
+                day_start = day_start.replace(tzinfo=self.start.tzinfo)
+            day_end = day_start + timedelta(days=1)
+            day_overlaps = day_end > self.start and day_start <= self.end
+            if not (self.start <= dt <= self.end or day_overlaps):
+                raise ValueError("Error in DateTimeBoundaries: "
+                                 "can't parse datetime from %s"
+                                 % original_s)
 
         return dt
 

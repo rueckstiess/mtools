@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+import pytest
 from dateutil.tz import tzutc
 
 from mtools.util.hci import DateTimeBoundaries
@@ -186,6 +187,72 @@ def test_dtb_string2dt():
     assert dtb.string2dt('+3sec', lower) == lower + timedelta(seconds=3)
     assert dtb.string2dt('+4min', lower) == lower + timedelta(minutes=4)
     assert dtb.string2dt('-5hours', lower) == lower - timedelta(hours=5)
+
+
+def test_dtb_leap_day():
+    """Feb 29 without a year must not break the year adjustment."""
+    leap_day = datetime(2024, 2, 29, tzinfo=tzutc())
+
+    # log ends on the day before the leap day. +1d lands on Feb 29 and
+    # the previous year has no such day, so the upper bound stays put
+    # and is then limited to the end of the log.
+    start = datetime(2024, 1, 5, tzinfo=tzutc())
+    end = datetime(2024, 2, 28, 12, tzinfo=tzutc())
+    dtb = DateTimeBoundaries(start, end)
+    assert dtb.string2dt('Feb 29') == leap_day
+    assert dtb('Feb 28', '+1d') == (datetime(2024, 2, 28, tzinfo=tzutc()),
+                                    end)
+
+    # log starts after the leap day
+    start = datetime(2024, 3, 5, tzinfo=tzutc())
+    end = datetime(2024, 12, 1, tzinfo=tzutc())
+    dtb = DateTimeBoundaries(start, end)
+    assert dtb('Feb 29', '') == (start, end)
+
+    # log ends in the year after the leap day
+    start = datetime(2024, 2, 20, tzinfo=tzutc())
+    end = datetime(2025, 1, 10, tzinfo=tzutc())
+    dtb = DateTimeBoundaries(start, end)
+    assert dtb.string2dt('Feb 29') == leap_day
+    assert dtb.string2dt('Feb 29 13:06') == leap_day.replace(hour=13,
+                                                             minute=6)
+
+    # a day that does not exist is still an error
+    for invalid in ('Feb 30', 'Feb 29 2025'):
+        with pytest.raises(ValueError):
+            dtb.string2dt(invalid)
+
+    # a log that never contains Feb 29 must still fail, rather than
+    # widening to the whole file
+    start = datetime(2025, 1, 1, tzinfo=tzutc())
+    end = datetime(2025, 6, 1, tzinfo=tzutc())
+    dtb = DateTimeBoundaries(start, end)
+    with pytest.raises(ValueError):
+        dtb.string2dt('Feb 29')
+    with pytest.raises(ValueError):
+        dtb('Feb 29', '')
+
+    # four digits in fractional seconds or a numeric timezone are not a year.
+    # Retry the previous year instead of raising.
+    start = datetime(2024, 2, 20, tzinfo=tzutc())
+    end = datetime(2025, 1, 10, tzinfo=tzutc())
+    dtb = DateTimeBoundaries(start, end)
+    assert dtb.string2dt('Feb 29 13:06:00.123456') == leap_day.replace(
+        hour=13, minute=6, microsecond=123456)
+    assert dtb.string2dt('Feb 29 13:06:00+0000') == leap_day.replace(
+        hour=13, minute=6)
+
+    # log starts at noon on the leap day. Midnight is before the first
+    # event, but the day is in the log, and +12h lands on the start.
+    start = datetime(2024, 2, 29, 12, tzinfo=tzutc())
+    end = datetime(2025, 1, 10, tzinfo=tzutc())
+    dtb = DateTimeBoundaries(start, end)
+    noon = start
+    assert dtb.string2dt('Feb 29 +12h') == noon
+    assert dtb('Feb 29 +12h', '') == (noon, end)
+    assert dtb('Feb 29', '') == (start, end)
+    # a time before the first event still clips at the log start
+    assert dtb('Feb 29 11:00', '') == (start, end)
 
 
 if __name__ == '__main__':
