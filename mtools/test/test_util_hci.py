@@ -232,6 +232,28 @@ def test_dtb_leap_day():
     with pytest.raises(ValueError):
         dtb('Feb 29', '')
 
+    # four digits in fractional seconds or a numeric timezone are not a year.
+    # Retry the previous year instead of raising.
+    start = datetime(2024, 2, 20, tzinfo=tzutc())
+    end = datetime(2025, 1, 10, tzinfo=tzutc())
+    dtb = DateTimeBoundaries(start, end)
+    assert dtb.string2dt('Feb 29 13:06:00.123456') == leap_day.replace(
+        hour=13, minute=6, microsecond=123456)
+    assert dtb.string2dt('Feb 29 13:06:00+0000') == leap_day.replace(
+        hour=13, minute=6)
+
+    # log starts at noon on the leap day. Midnight is before the first
+    # event, but the day is in the log, and +12h lands on the start.
+    start = datetime(2024, 2, 29, 12, tzinfo=tzutc())
+    end = datetime(2025, 1, 10, tzinfo=tzutc())
+    dtb = DateTimeBoundaries(start, end)
+    noon = start
+    assert dtb.string2dt('Feb 29 +12h') == noon
+    assert dtb('Feb 29 +12h', '') == (noon, end)
+    assert dtb('Feb 29', '') == (start, end)
+    # a time before the first event still clips at the log start
+    assert dtb('Feb 29 11:00', '') == (start, end)
+
 
 if __name__ == '__main__':
     test_dtb_string2dt()

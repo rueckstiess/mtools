@@ -63,25 +63,18 @@ class DateTimeBoundaries(object):
         """Parse text, trying the previous year for a missing leap day.
 
         A yearless ``Feb 29`` does not exist in most years. Try the year
-        before the default, and keep that date only when it falls inside
-        the log. A date with an explicit year, or a day that is still
-        outside the log, raises so the caller reports a parse error.
+        before the default. Range checks wait until after any offset is
+        applied, so a day that overlaps the log (or lands in it after
+        ``+12h``) is kept. An explicit year such as ``Feb 29 2025`` still
+        fails on the retry.
         """
         try:
-            return parser.parse(text, default=default)
+            return parser.parse(text, default=default), False
         except ValueError:
-            if re.search(r'\d{4}', text):
-                raise
             prior = datetime(default.year - 1, 1, 1, default.hour,
                              default.minute, default.second,
                              default.microsecond, default.tzinfo)
-            candidate = parser.parse(text, default=prior)
-            aware = candidate
-            if aware.tzinfo is None:
-                aware = aware.replace(tzinfo=self.start.tzinfo)
-            if not self.start <= aware <= self.end:
-                raise ValueError('day is outside the log')
-            return candidate
+            return parser.parse(text, default=prior), True
 
     def string2dt(self, s, lower_bound=None):
         """Return datetime from a given string."""
@@ -89,6 +82,7 @@ class DateTimeBoundaries(object):
 
         result = {}
         dt = None
+        leap_fallback = False
 
         # if s is completely empty, return start or end,
         # depending on what parameter is evaluated
@@ -147,7 +141,7 @@ class DateTimeBoundaries(object):
                         default = datetime(self.end.year, 1, 1, 0, 0, 0)
                     default = default.replace(second=0, microsecond=0)
 
-                    dt = self._parse_datetime(s, default)
+                    dt, leap_fallback = self._parse_datetime(s, default)
 
             except ValueError:
                 raise ValueError("Error in DateTimeBoundaries: "
@@ -169,7 +163,9 @@ class DateTimeBoundaries(object):
         #     dct['microsecond'] *= 1000
         #     dt = dt.replace(**dct)
 
-        # apply offset
+        # apply offset after recording the parsed calendar day, so a
+        # leap-day fallback can be validated on the adjusted boundary
+        parsed_day = dt
         if 'offset' in result:
 
             # separate in operator, value, unit
@@ -217,6 +213,22 @@ class DateTimeBoundaries(object):
             # A missing Feb 29 stays put. __call__ then limits it to the log.
             if adjusted and self.start <= adjusted <= self.end:
                 dt = adjusted
+
+        if leap_fallback:
+            # Accept an offset-adjusted time in the log, or a calendar
+            # day that overlaps it so __call__ can clip midnight or a
+            # time before the first event. Reject a leap day that the
+            # log never contains.
+            day_start = parsed_day.replace(hour=0, minute=0, second=0,
+                                           microsecond=0)
+            if day_start.tzinfo is None:
+                day_start = day_start.replace(tzinfo=self.start.tzinfo)
+            day_end = day_start + timedelta(days=1)
+            day_overlaps = day_end > self.start and day_start <= self.end
+            if not (self.start <= dt <= self.end or day_overlaps):
+                raise ValueError("Error in DateTimeBoundaries: "
+                                 "can't parse datetime from %s"
+                                 % original_s)
 
         return dt
 
